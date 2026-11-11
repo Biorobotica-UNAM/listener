@@ -43,6 +43,9 @@ class VoiceActivityDetector(ABC):
             True if speech detected, False otherwise.
         """
 
+    def reset(self) -> None:
+        """Clear any internal state between utterances (default: no-op)."""
+
 
 # ============================================================
 # Concrete Strategy — Silero VAD
@@ -83,6 +86,12 @@ class SileroVAD(VoiceActivityDetector):
             logger.info("Silero VAD ready.")
 
         return cls(model, sample_rate)
+
+    def reset(self) -> None:
+        """Reset Silero's recurrent state so a new utterance starts clean."""
+        reset_states = getattr(self._model, "reset_states", None)
+        if callable(reset_states):
+            reset_states()
 
     def is_speech(self, pcm_bytes: bytes) -> bool:
         """

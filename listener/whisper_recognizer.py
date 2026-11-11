@@ -7,7 +7,7 @@ end-of-utterance detection in noisy environments.
 BioRobotics Laboratory, Facultad de Ingenieria, UNAM
 """
 
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
@@ -93,14 +93,18 @@ class WhisperRecognizer(SpeechRecognizer):
     # SpeechRecognizer contract
     # ──────────────────────────────────────────────────────────────────────────
 
-    def recognize(self, audio_stream: AudioStream) -> str:
+    def recognize(
+        self,
+        audio_stream: AudioStream,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> str:
         """Block until a complete utterance is detected and transcribed."""
         import rclpy
 
         if self._logger:
             self._logger.info("Listening (Whisper + Silero VAD)...")
 
-        pcm_buffer = self._collect_audio(audio_stream)
+        pcm_buffer = self._collect_audio(audio_stream, should_stop)
         if pcm_buffer is None:
             return ""
 
@@ -116,12 +120,17 @@ class WhisperRecognizer(SpeechRecognizer):
     # Template Method steps
     # ──────────────────────────────────────────────────────────────────────────
 
-    def _collect_audio(self, audio_stream: AudioStream) -> Optional[np.ndarray]:
+    def _collect_audio(
+        self,
+        audio_stream: AudioStream,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> Optional[np.ndarray]:
         """
         Accumulate frames using SileroVAD to detect utterance boundaries.
 
         Waits for speech to start, then records until silence is
-        sustained for _SILENCE_DURATION_S seconds.
+        sustained for _SILENCE_DURATION_S seconds. Returns None if
+        should_stop() becomes True before the utterance is complete.
         """
         import rclpy
 
@@ -129,7 +138,12 @@ class WhisperRecognizer(SpeechRecognizer):
         consecutive_silent = 0
         speech_started = False
 
+        # The VAD is shared across requests; clear its recurrent state.
+        self._vad.reset()
+
         while rclpy.ok() and len(frames) < self._max_frames:
+            if should_stop is not None and should_stop():
+                return None
             frame = audio_stream.read()
             is_speech = self._vad.is_speech(frame)
 

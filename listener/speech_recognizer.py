@@ -26,7 +26,7 @@ import json
 import os
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from vosk import KaldiRecognizer, Model
 
@@ -47,12 +47,19 @@ class SpeechRecognizer(ABC):
     """
 
     @abstractmethod
-    def recognize(self, audio_stream: AudioStream) -> str:
+    def recognize(
+        self,
+        audio_stream: AudioStream,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> str:
         """
         Block until a high-confidence utterance is recognised.
 
         Args:
             audio_stream: Source of audio frames.
+            should_stop:  Optional predicate polled once per frame; when it
+                          returns True recognition is aborted (e.g. the
+                          request was superseded by a newer one).
 
         Returns:
             Recognised text, or empty string if recognition failed.
@@ -122,7 +129,11 @@ class VoskRecognizer(SpeechRecognizer):
     # SpeechRecognizer contract
     # ──────────────────────────────────────────────────────────────────────────
 
-    def recognize(self, audio_stream: AudioStream) -> str:
+    def recognize(
+        self,
+        audio_stream: AudioStream,
+        should_stop: Optional[Callable[[], bool]] = None,
+    ) -> str:
         """
         Block until a high-confidence utterance is detected.
 
@@ -135,6 +146,8 @@ class VoskRecognizer(SpeechRecognizer):
             self._logger.info("Listening...")
 
         while rclpy.ok():
+            if should_stop is not None and should_stop():
+                return ""
             frame = audio_stream.read()
             if not self._recognizer.AcceptWaveform(frame):
                 continue

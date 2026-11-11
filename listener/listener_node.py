@@ -28,10 +28,15 @@ Principles applied:
 BioRobotics Laboratory, Facultad de Ingenieria, UNAM
 """
 
+import threading
+
 import rclpy
 from rclpy.node import Node
 from rclpy.executors import MultiThreadedExecutor
-from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.callback_groups import (
+    MutuallyExclusiveCallbackGroup,
+    ReentrantCallbackGroup,
+)
 
 from listener_interfaces.srv import Listen
 from std_msgs.msg import String
@@ -69,10 +74,21 @@ class ListenerNode(Node):
         self._whisper_lang = self.declare_parameter("whisper_language", "en").value
 
         self._gui_callback_group = MutuallyExclusiveCallbackGroup()
-        self._asr_callback_group = MutuallyExclusiveCallbackGroup()
+        # Reentrant: a new Listen request must be able to arrive while an
+        # older one is still blocked waiting for speech, so it can supersede
+        # it (see _handle_listen). Audio access is serialised by _audio_lock.
+        self._asr_callback_group = ReentrantCallbackGroup()
+
+        # "Latest request wins": clients time out and re-send Listen requests.
+        # Without this, abandoned requests queue up in the node and every
+        # recognised utterance is answered to a client that already gave up.
+        self._request_lock = threading.Lock()
+        self._latest_request_id = 0
+        self._audio_lock = threading.Lock()
 
         self._package_share_dir = self._resolve_package_share()
         self._model = self._load_model()
+        self._vad = self._load_vad()
         self._audio_stream = self._build_audio_stream()
 
         self._gui_state_pub = self.create_publisher(
@@ -118,6 +134,19 @@ class ListenerNode(Node):
             raise RuntimeError("ASR model not found.")
         return model
 
+    def _load_vad(self):
+        """
+        Load the Silero VAD once at startup (Whisper engine only).
+
+        Loading it per request added latency and made torch.hub query
+        GitHub on every Listen call.
+        """
+        if self._asr_engine != "whisper":
+            return None
+        from listener.vad import SileroVAD
+
+        return SileroVAD.from_parameters(self._sample_rate, self.get_logger())
+
     def _publish_gui_state(self, state: str):
         msg = String()
         msg.data = state
@@ -141,6 +170,10 @@ class ListenerNode(Node):
 
         Restarts the audio stream on every call to flush stale
         buffers, then recognises one utterance.
+
+        Only the most recent request is served: when a new request
+        arrives, any older request still waiting for speech is aborted
+        (success=False) because its client has already timed out.
         """
         if not request.enable:
             self.get_logger().info("Listener disabled by request.")
@@ -148,18 +181,46 @@ class ListenerNode(Node):
             response.recognized_speech = ""
             return response
 
-        self._publish_gui_state("micro")
+        with self._request_lock:
+            self._latest_request_id += 1
+            request_id = self._latest_request_id
+
+        def superseded() -> bool:
+            return request_id != self._latest_request_id
+
+        response.success = False
+        response.recognized_speech = ""
 
         grammar_rules = self._load_grammar_if_requested(request.grammar)
-        self._audio_stream.restart()
 
-        recognizer = self._build_recognizer(grammar_rules)
+        # Wait for any older request to notice it was superseded and release
+        # the microphone (it checks once per audio frame).
+        with self._audio_lock:
+            if superseded() or not rclpy.ok():
+                self.get_logger().info(
+                    f"Listen request #{request_id} superseded before starting."
+                )
+                return response
 
-        try:
-            response.recognized_speech = recognizer.recognize(self._audio_stream)
-        finally:
-            self._publish_gui_state("idle")
+            self._publish_gui_state("micro")
+            try:
+                self._audio_stream.restart()
+                recognizer = self._build_recognizer(grammar_rules)
+                text = recognizer.recognize(
+                    self._audio_stream, should_stop=superseded
+                )
+            finally:
+                if not superseded():
+                    self._publish_gui_state("idle")
 
+        if superseded():
+            self.get_logger().info(
+                f"Listen request #{request_id} superseded by a newer request; "
+                f"discarding result {text!r}."
+            )
+            return response
+
+        response.recognized_speech = text
         response.success = True
         return response
 
@@ -180,6 +241,7 @@ class ListenerNode(Node):
                 model=self._model,
                 sample_rate=self._sample_rate,
                 language=self._whisper_lang,
+                vad=self._vad,
                 logger=self.get_logger(),
             )
 
@@ -209,10 +271,16 @@ class ListenerNode(Node):
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = ListenerNode()
+    # Multi-threaded so a new Listen request can be received (and supersede
+    # the previous one) while an older request is still blocked on audio.
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
+        executor.shutdown()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
