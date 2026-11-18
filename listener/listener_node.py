@@ -176,7 +176,11 @@ class ListenerNode(Node):
         (success=False) because its client has already timed out.
         """
         if not request.enable:
+            with self._request_lock:
+                self._latest_request_id += 1
             self.get_logger().info("Listener disabled by request.")
+            with self._audio_lock:
+                self._publish_gui_state("idle")
             response.success = True
             response.recognized_speech = ""
             return response
@@ -192,6 +196,7 @@ class ListenerNode(Node):
         response.recognized_speech = ""
 
         grammar_rules = self._load_grammar_if_requested(request.grammar)
+        recognizer = self._build_recognizer(grammar_rules)
 
         # Wait for any older request to notice it was superseded and release
         # the microphone (it checks once per audio frame).
@@ -205,11 +210,11 @@ class ListenerNode(Node):
             self._publish_gui_state("micro")
             try:
                 self._audio_stream.restart()
-                recognizer = self._build_recognizer(grammar_rules)
                 text = recognizer.recognize(
                     self._audio_stream, should_stop=superseded
                 )
             finally:
+                self._audio_stream.stop()
                 if not superseded():
                     self._publish_gui_state("idle")
 

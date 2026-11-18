@@ -17,6 +17,7 @@ from listener.vad import VoiceActivityDetector, SileroVAD
 
 _FRAMES_PER_BUFFER = 3072
 _SILENCE_DURATION_S = 1.5  # sustained non-speech → end of utterance
+_NO_SPEECH_TIMEOUT_S = 10.0  # max wait for speech to begin before timing out
 _MAX_RECORD_S = 20.0
 
 
@@ -48,6 +49,7 @@ class WhisperRecognizer(SpeechRecognizer):
 
         frames_per_second = sample_rate / _FRAMES_PER_BUFFER
         self._silence_frames = int(_SILENCE_DURATION_S * frames_per_second)
+        self._no_speech_frames = int(_NO_SPEECH_TIMEOUT_S * frames_per_second)
         self._max_frames = int(_MAX_RECORD_S * frames_per_second)
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -105,10 +107,12 @@ class WhisperRecognizer(SpeechRecognizer):
             self._logger.info("Listening (Whisper + Silero VAD)...")
 
         pcm_buffer = self._collect_audio(audio_stream, should_stop)
-        if pcm_buffer is None:
+        if pcm_buffer is None or (should_stop is not None and should_stop()):
             return ""
 
         text = self._transcribe(pcm_buffer)
+        if should_stop is not None and should_stop():
+            return ""
         text = self._filter_grammar(text)
 
         if self._logger:
@@ -136,6 +140,7 @@ class WhisperRecognizer(SpeechRecognizer):
 
         frames: list[bytes] = []
         consecutive_silent = 0
+        waiting_frames = 0
         speech_started = False
 
         # The VAD is shared across requests; clear its recurrent state.
@@ -157,6 +162,14 @@ class WhisperRecognizer(SpeechRecognizer):
 
                 if consecutive_silent >= self._silence_frames:
                     break
+            else:
+                waiting_frames += 1
+                if waiting_frames >= self._no_speech_frames:
+                    if self._logger:
+                        self._logger.info(
+                            f"No speech detected within {_NO_SPEECH_TIMEOUT_S:.1f}s timeout."
+                        )
+                    return None
 
         if not frames:
             return None

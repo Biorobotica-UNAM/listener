@@ -57,9 +57,10 @@ class AudioStream:
         self._sample_rate = sample_rate
         self._filter: AudioFilter = audio_filter or PassThroughFilter()
         self._device_index = device_index
-        self._audio: pyaudio.PyAudio | None = None
+        self._audio: pyaudio.PyAudio | None = pyaudio.PyAudio()
         self._stream: pyaudio.Stream | None = None
         self._open()
+        self.stop()
 
     # ──────────────────────────────────────────────────────────────────────────
     # Public API
@@ -76,16 +77,29 @@ class AudioStream:
         return self._filter.filter(raw)
 
     def restart(self) -> None:
-        """Close the current stream and open a fresh one."""
-        self.close()
+        """Flush stale audio buffers and ensure the stream is capturing."""
+        if self._stream is not None:
+            try:
+                if self._stream.is_active():
+                    self._stream.stop_stream()
+                self._stream.start_stream()
+                return
+            except OSError:
+                self._close_stream()
         self._open()
+
+    def stop(self) -> None:
+        """Pause capture between listen requests so stale audio is not buffered."""
+        if self._stream is not None:
+            try:
+                if self._stream.is_active():
+                    self._stream.stop_stream()
+            except OSError:
+                self._close_stream()
 
     def close(self) -> None:
         """Release all PyAudio resources."""
-        if self._stream is not None:
-            self._stream.stop_stream()
-            self._stream.close()
-            self._stream = None
+        self._close_stream()
         if self._audio is not None:
             self._audio.terminate()
             self._audio = None
@@ -94,9 +108,24 @@ class AudioStream:
     # Internal helpers
     # ──────────────────────────────────────────────────────────────────────────
 
+    def _close_stream(self) -> None:
+        """Close the active capture stream without terminating PortAudio."""
+        if self._stream is not None:
+            try:
+                if self._stream.is_active():
+                    self._stream.stop_stream()
+            except OSError:
+                pass
+            try:
+                self._stream.close()
+            except OSError:
+                pass
+            self._stream = None
+
     def _open(self) -> None:
         """Open a new PyAudio stream."""
-        self._audio = pyaudio.PyAudio()
+        if self._audio is None:
+            self._audio = pyaudio.PyAudio()
         self._stream = self._audio.open(
             format=_FORMAT,
             channels=_CHANNELS,
