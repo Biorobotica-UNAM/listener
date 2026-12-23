@@ -38,6 +38,7 @@ class WhisperRecognizer(SpeechRecognizer):
         sample_rate: int,
         language: Optional[str],
         grammar_rules: Optional[list],
+        beam_size: int = 3,
         logger=None,
     ) -> None:
         self._model = model
@@ -45,6 +46,7 @@ class WhisperRecognizer(SpeechRecognizer):
         self._sample_rate = sample_rate
         self._language = language
         self._grammar_rules = grammar_rules
+        self._beam_size = max(1, int(beam_size))
         self._logger = logger
 
         frames_per_second = sample_rate / _FRAMES_PER_BUFFER
@@ -64,6 +66,7 @@ class WhisperRecognizer(SpeechRecognizer):
         language: Optional[str] = None,
         grammar_rules: Optional[list] = None,
         vad: Optional[VoiceActivityDetector] = None,
+        beam_size: int = 3,
         logger=None,
     ) -> "WhisperRecognizer":
         """
@@ -78,6 +81,7 @@ class WhisperRecognizer(SpeechRecognizer):
             language:      BCP-47 code ("en", "es"), or None for auto-detect.
             grammar_rules: Optional allowlist to bias transcription.
             vad:           VoiceActivityDetector instance, or None to use Silero.
+            beam_size:     Beam size for faster-whisper decoding.
             logger:        ROS2 logger (or None).
         """
         resolved_vad = vad or SileroVAD.from_parameters(sample_rate, logger)
@@ -86,10 +90,19 @@ class WhisperRecognizer(SpeechRecognizer):
             lang_label = language or "auto-detect"
             grammar_label = "with grammar hint" if grammar_rules else "free-form"
             logger.info(
-                f"WhisperRecognizer ready — language={lang_label}, {grammar_label}."
+                f"WhisperRecognizer ready — language={lang_label}, {grammar_label}, "
+                f"beam_size={max(1, int(beam_size))}."
             )
 
-        return cls(model, resolved_vad, sample_rate, language, grammar_rules, logger)
+        return cls(
+            model,
+            resolved_vad,
+            sample_rate,
+            language,
+            grammar_rules,
+            beam_size=beam_size,
+            logger=logger,
+        )
 
     # ──────────────────────────────────────────────────────────────────────────
     # SpeechRecognizer contract
@@ -186,7 +199,7 @@ class WhisperRecognizer(SpeechRecognizer):
             language=self._language,
             initial_prompt=initial_prompt,
             vad_filter=False,
-            beam_size=5,
+            beam_size=self._beam_size,
         )
         return " ".join(seg.text.strip() for seg in segments).strip()
 

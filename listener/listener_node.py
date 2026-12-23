@@ -72,6 +72,10 @@ class ListenerNode(Node):
         self._asr_engine = self.declare_parameter("asr_engine", "whisper").value
         self._whisper_size = self.declare_parameter("whisper_model_size", "small").value
         self._whisper_lang = self.declare_parameter("whisper_language", "en").value
+        self._whisper_device = self.declare_parameter("whisper_device", "cpu").value
+        self._whisper_compute_type = self.declare_parameter("whisper_compute_type", "int8").value
+        self._whisper_cpu_threads = int(self.declare_parameter("whisper_cpu_threads", 6).value)
+        self._whisper_beam_size = int(self.declare_parameter("whisper_beam_size", 3).value)
 
         self._gui_callback_group = MutuallyExclusiveCallbackGroup()
         # Reentrant: a new Listen request must be able to arrive while an
@@ -89,7 +93,7 @@ class ListenerNode(Node):
         self._package_share_dir = self._resolve_package_share()
         self._model = self._load_model()
         self._vad = self._load_vad()
-        self._audio_stream = self._build_audio_stream()
+        self._audio_stream = None
 
         self._gui_state_pub = self.create_publisher(
             String, "/hsrb/gui/state", 10, callback_group=self._gui_callback_group
@@ -121,7 +125,11 @@ class ListenerNode(Node):
             from listener.whisper_model_loader import load_whisper_model
 
             model = load_whisper_model(
-                model_size=self._whisper_size, logger=self.get_logger()
+                model_size=self._whisper_size,
+                device=self._whisper_device,
+                compute_type=self._whisper_compute_type,
+                cpu_threads=self._whisper_cpu_threads,
+                logger=self.get_logger(),
             )
         else:
             model = load_vosk_model(
@@ -159,6 +167,21 @@ class ListenerNode(Node):
             sample_rate=self._sample_rate,
             audio_filter=audio_filter,
         )
+
+    def _ensure_audio_stream(self) -> AudioStream:
+        """Lazily open AudioStream on demand (call under _audio_lock)."""
+        if self._audio_stream is None:
+            self._audio_stream = self._build_audio_stream()
+        return self._audio_stream
+
+    def _reset_audio_stream(self) -> None:
+        """Safely close and clear AudioStream so next request re-initializes PortAudio (call under _audio_lock)."""
+        if self._audio_stream is not None:
+            try:
+                self._audio_stream.close()
+            except Exception:
+                pass
+            self._audio_stream = None
 
     # ──────────────────────────────────────────────────────────────────────────
     # Service callback
@@ -208,13 +231,22 @@ class ListenerNode(Node):
                 return response
 
             self._publish_gui_state("micro")
+            text = ""
             try:
-                self._audio_stream.restart()
+                audio_stream = self._ensure_audio_stream()
+                audio_stream.restart()
                 text = recognizer.recognize(
-                    self._audio_stream, should_stop=superseded
+                    audio_stream, should_stop=superseded
                 )
+            except OSError as exc:
+                self.get_logger().error(
+                    f"Audio stream error during listen #{request_id}: {exc}; resetting audio stream."
+                )
+                self._reset_audio_stream()
+                return response
             finally:
-                self._audio_stream.stop()
+                if self._audio_stream is not None:
+                    self._audio_stream.stop()
                 if not superseded():
                     self._publish_gui_state("idle")
 
@@ -247,6 +279,7 @@ class ListenerNode(Node):
                 sample_rate=self._sample_rate,
                 language=self._whisper_lang,
                 vad=self._vad,
+                beam_size=self._whisper_beam_size,
                 logger=self.get_logger(),
             )
 
@@ -264,7 +297,9 @@ class ListenerNode(Node):
     def destroy_node(self) -> None:
         """Release audio resources before destroying the node."""
         self.get_logger().info("Closing audio stream...")
-        self._audio_stream.close()
+        if self._audio_stream is not None:
+            self._audio_stream.close()
+            self._audio_stream = None
         super().destroy_node()
 
 

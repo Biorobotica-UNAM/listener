@@ -12,8 +12,9 @@ from typing import Optional
 
 def load_whisper_model(
     model_size: str = "small",
-    device: str = "cuda",
-    compute_type: str = "float16",  # "int8" for CPU, "float16" for GPU, "float32" for max precision
+    device: str = "cpu",
+    compute_type: str = "int8",  # "int8" for CPU, "float16" for GPU, "float32" for max precision
+    cpu_threads: int = 6,
     logger=None,
 ):
     """
@@ -23,6 +24,7 @@ def load_whisper_model(
         model_size:    "tiny", "base", "small", "medium", "large-v3".
         device:        "cpu" or "cuda".
         compute_type:  "int8" (CPU-friendly), "float16" (GPU), "float32".
+        cpu_threads:   Number of CPU threads for CTranslate2 (0 = library default).
         logger:        ROS2 logger (or None).
 
     Returns:
@@ -38,13 +40,39 @@ def load_whisper_model(
             device = "cpu"
             compute_type = "int8"
 
+        if device == "cpu" and compute_type == "float16":
+            if logger:
+                logger.warn("float16 is not supported on CPU; adjusting compute_type to int8")
+            compute_type = "int8"
+
+        threads = max(0, int(cpu_threads))
         if logger:
             logger.info(
                 f"Loading Whisper model: size={model_size}, "
-                f"device={device}, compute_type={compute_type}"
+                f"device={device}, compute_type={compute_type}, cpu_threads={threads}"
             )
 
-        return WhisperModel(model_size, device=device, compute_type=compute_type)
+        try:
+            return WhisperModel(
+                model_size,
+                device=device,
+                compute_type=compute_type,
+                cpu_threads=threads,
+                local_files_only=True,
+            )
+        except Exception as exc:
+            if logger:
+                logger.warn(
+                    f"Local Whisper cache miss for '{model_size}' ({exc}), "
+                    "falling back to online download..."
+                )
+            return WhisperModel(
+                model_size,
+                device=device,
+                compute_type=compute_type,
+                cpu_threads=threads,
+                local_files_only=False,
+            )
 
     except Exception as exc:
         if logger:
