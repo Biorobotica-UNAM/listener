@@ -126,11 +126,19 @@ class AudioStream:
         """Open a new PyAudio stream."""
         if self._audio is None:
             self._audio = pyaudio.PyAudio()
-        self._stream = self._audio.open(
-            format=_FORMAT,
-            channels=_CHANNELS,
-            rate=self._sample_rate,
-            input=True,
-            frames_per_buffer=_FRAMES_PER_BUFFER,
-            input_device_index=self._device_index,
-        )
+        try:
+            self._stream = self._audio.open(
+                format=_FORMAT,
+                channels=_CHANNELS,
+                rate=self._sample_rate,
+                input=True,
+                frames_per_buffer=_FRAMES_PER_BUFFER,
+                input_device_index=self._device_index,
+            )
+        except Exception:
+            try:
+                self._audio.terminate()
+            except Exception:
+                pass
+            self._audio = None
+            raise

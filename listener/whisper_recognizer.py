@@ -16,7 +16,7 @@ from listener.speech_recognizer import SpeechRecognizer
 from listener.vad import VoiceActivityDetector, SileroVAD
 
 _FRAMES_PER_BUFFER = 3072
-_SILENCE_DURATION_S = 1.5  # sustained non-speech → end of utterance
+_SILENCE_DURATION_S = 1.1  # sustained non-speech → end of utterance
 _NO_SPEECH_TIMEOUT_S = 10.0  # max wait for speech to begin before timing out
 _MAX_RECORD_S = 20.0
 
@@ -39,6 +39,7 @@ class WhisperRecognizer(SpeechRecognizer):
         language: Optional[str],
         grammar_rules: Optional[list],
         beam_size: int = 3,
+        silence_duration_sec: float = _SILENCE_DURATION_S,
         logger=None,
     ) -> None:
         self._model = model
@@ -47,10 +48,11 @@ class WhisperRecognizer(SpeechRecognizer):
         self._language = language
         self._grammar_rules = grammar_rules
         self._beam_size = max(1, int(beam_size))
+        self._silence_duration_sec = max(0.4, float(silence_duration_sec))
         self._logger = logger
 
         frames_per_second = sample_rate / _FRAMES_PER_BUFFER
-        self._silence_frames = int(_SILENCE_DURATION_S * frames_per_second)
+        self._silence_frames = int(self._silence_duration_sec * frames_per_second)
         self._no_speech_frames = int(_NO_SPEECH_TIMEOUT_S * frames_per_second)
         self._max_frames = int(_MAX_RECORD_S * frames_per_second)
 
@@ -67,6 +69,7 @@ class WhisperRecognizer(SpeechRecognizer):
         grammar_rules: Optional[list] = None,
         vad: Optional[VoiceActivityDetector] = None,
         beam_size: int = 3,
+        silence_duration_sec: float = _SILENCE_DURATION_S,
         logger=None,
     ) -> "WhisperRecognizer":
         """
@@ -101,6 +104,7 @@ class WhisperRecognizer(SpeechRecognizer):
             language,
             grammar_rules,
             beam_size=beam_size,
+            silence_duration_sec=silence_duration_sec,
             logger=logger,
         )
 

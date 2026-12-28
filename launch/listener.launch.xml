@@ -8,10 +8,11 @@
     <arg name="language" default="en" />
     <arg name="whisper_language" default="en"/>
     <arg name="whisper_model_size" default="small"/>
-    <arg name="whisper_device" default="cpu"/>
-    <arg name="whisper_compute_type" default="int8"/>
+    <arg name="whisper_device" default="cuda"/>
+    <arg name="whisper_compute_type" default="int8_float16"/>
     <arg name="whisper_cpu_threads" default="6"/>
     <arg name="whisper_beam_size" default="3"/>
+    <arg name="silence_duration_sec" default="1.1"/>
     <arg name="listen_service" default="/listen" />
 
     <let name="model_path" value="$(find-pkg-share listener)/model" />
@@ -36,6 +37,7 @@
       <param name="whisper_compute_type" value="$(var whisper_compute_type)"/>
       <param name="whisper_cpu_threads" value="$(var whisper_cpu_threads)"/>
       <param name="whisper_beam_size" value="$(var whisper_beam_size)"/>
+      <param name="silence_duration_sec" value="$(var silence_duration_sec)"/>
     </node>
 
   </group>

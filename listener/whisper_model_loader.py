@@ -12,8 +12,8 @@ from typing import Optional
 
 def load_whisper_model(
     model_size: str = "small",
-    device: str = "cpu",
-    compute_type: str = "int8",  # "int8" for CPU, "float16" for GPU, "float32" for max precision
+    device: str = "cuda",
+    compute_type: str = "int8_float16",  # "int8" for CPU, "int8_float16"/"float16" for GPU
     cpu_threads: int = 6,
     logger=None,
 ):
@@ -40,9 +40,11 @@ def load_whisper_model(
             device = "cpu"
             compute_type = "int8"
 
-        if device == "cpu" and compute_type == "float16":
+        if device == "cpu" and compute_type in ("float16", "int8_float16"):
             if logger:
-                logger.warn("float16 is not supported on CPU; adjusting compute_type to int8")
+                logger.warn(
+                    f"{compute_type} is not supported on CPU; adjusting compute_type to int8"
+                )
             compute_type = "int8"
 
         threads = max(0, int(cpu_threads))

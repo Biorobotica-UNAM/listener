@@ -72,10 +72,13 @@ class ListenerNode(Node):
         self._asr_engine = self.declare_parameter("asr_engine", "whisper").value
         self._whisper_size = self.declare_parameter("whisper_model_size", "small").value
         self._whisper_lang = self.declare_parameter("whisper_language", "en").value
-        self._whisper_device = self.declare_parameter("whisper_device", "cpu").value
-        self._whisper_compute_type = self.declare_parameter("whisper_compute_type", "int8").value
+        self._whisper_device = self.declare_parameter("whisper_device", "cuda").value
+        self._whisper_compute_type = self.declare_parameter("whisper_compute_type", "int8_float16").value
         self._whisper_cpu_threads = int(self.declare_parameter("whisper_cpu_threads", 6).value)
         self._whisper_beam_size = int(self.declare_parameter("whisper_beam_size", 3).value)
+        self._silence_duration_sec = float(
+            self.declare_parameter("silence_duration_sec", 1.1).value
+        )
 
         self._gui_callback_group = MutuallyExclusiveCallbackGroup()
         # Reentrant: a new Listen request must be able to arrive while an
@@ -280,6 +283,7 @@ class ListenerNode(Node):
                 language=self._whisper_lang,
                 vad=self._vad,
                 beam_size=self._whisper_beam_size,
+                silence_duration_sec=self._silence_duration_sec,
                 logger=self.get_logger(),
             )
 

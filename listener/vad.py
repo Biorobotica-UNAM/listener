@@ -18,6 +18,7 @@ BioRobotics Laboratory, Facultad de Ingenieria, UNAM
 """
 
 from abc import ABC, abstractmethod
+import os
 from typing import Optional
 
 import numpy as np
@@ -74,12 +75,30 @@ class SileroVAD(VoiceActivityDetector):
             logger.info("Loading Silero VAD model...")
 
         # v5 API: el modelo se importa directamente, no via utils
-        model, _ = torch.hub.load(
-            repo_or_dir="snakers4/silero-vad",
-            model="silero_vad",
-            force_reload=False,
-            trust_repo=True,
-        )
+        model = None
+        cached_dir = os.path.join(torch.hub.get_dir(), "snakers4_silero-vad_master")
+        if os.path.isdir(cached_dir):
+            try:
+                model, _ = torch.hub.load(
+                    repo_or_dir=cached_dir,
+                    model="silero_vad",
+                    source="local",
+                    trust_repo=True,
+                )
+            except Exception as exc:
+                if logger:
+                    logger.warn(
+                        f"Local Silero VAD cache load failed ({exc}), "
+                        "falling back to online download..."
+                    )
+
+        if model is None:
+            model, _ = torch.hub.load(
+                repo_or_dir="snakers4/silero-vad",
+                model="silero_vad",
+                force_reload=False,
+                trust_repo=True,
+            )
         model.eval()
 
         if logger:
